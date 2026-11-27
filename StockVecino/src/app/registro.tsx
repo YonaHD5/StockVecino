@@ -1,48 +1,69 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { supabase } from '../../lib/supabase';
 
 export default function RegistroScreen() {
   const router = useRouter();
   const [nombre, setNombre] = useState('');
   const [email, setEmail] = useState('');
-
-  const registrarUsuario = async () => {
-  console.log('1. Botón presionado. Intentando enviar datos a la IP...');
-
-  try {
-    const respuesta = await fetch('http://192.168.100.39:3000/api/registro', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        nombre: nombre,
-        email: email,
-        password: password,
-        perfil: perfil,
-        aceptaPrivacidad: aceptaPrivacidad
-      })
-    });
-
-    console.log('3. Respuesta del servidor recibida. Estado:', respuesta.status);
-    const datos = await respuesta.json();
-
-    if (respuesta.ok) {
-      Alert.alert('¡Éxito!', 'Usuario registrado correctamente');
-      router.back();
-    } else {
-      Alert.alert('Error del Servidor', datos.error || 'No se pudo crear la cuenta');
-      console.log('Error procesando en backend:', datos);
-    }
-  } catch (error) {
-    Alert.alert('Error de Red', 'El celular no alcanza a la computadora.');
-    console.log('2. Error de Fetch (Red/Firewall):', error);
-  }
-};
-
   const [password, setPassword] = useState('');
   const [perfil, setPerfil] = useState('Cliente'); // Por defecto es Cliente
   const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
+  const [cargando, setCargando] = useState(false);
+
+  const registrarUsuario = async () => {
+    // Validaciones básicas de campos vacíos
+    if (!nombre.trim() || !email.trim() || !password.trim()) {
+      Alert.alert('Campos incompletos', 'Por favor llena todos los campos para continuar.');
+      return;
+    }
+
+    setCargando(true);
+
+    try {
+      // 1. Crear el usuario en el sistema de Autenticación de Supabase
+      const { data: authData, error: authError } = await supabase.auth.signUp({
+        email: email,
+        password: password,
+      });
+
+      if (authError) {
+        Alert.alert('Error al registrar', authError.message);
+        setCargando(false);
+        return;
+      }
+
+      // 2. Insertar los datos adicionales (nombre, perfil) en la tabla 'usuarios'
+      if (authData.user) {
+        const { error: dbError } = await supabase
+          .from('usuarios')
+          .insert([
+            {
+              id: authData.user.id, // Enlaza el ID de Auth con el perfil de la tabla
+              email: email,
+              nombre: nombre,
+              perfil: perfil,
+              acepta_privacidad: aceptaPrivacidad,
+            },
+          ]);
+
+        if (dbError) {
+          Alert.alert('Error al guardar perfil', dbError.message);
+          console.log('Error de Supabase DB:', dbError);
+        } else {
+          Alert.alert('¡Éxito!', 'Usuario registrado correctamente');
+          router.back();
+        }
+      }
+    } catch (error) {
+      Alert.alert('Error inesperado', 'Ocurrió un problema durante el registro.');
+      console.log('Error:', error);
+    } finally {
+      setCargando(false);
+    }
+  };
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -79,10 +100,10 @@ export default function RegistroScreen() {
 
       {/* Botón de Registrarme */}
       <TouchableOpacity 
-        style={[styles.button, !aceptaPrivacidad && styles.buttonDisabled]} 
-        disabled={!aceptaPrivacidad}
+        style={[styles.button, (!aceptaPrivacidad || cargando) && styles.buttonDisabled]} 
+        disabled={!aceptaPrivacidad || cargando}
         onPress={registrarUsuario}>
-        <Text style={styles.buttonText}>Registrarme</Text>
+        <Text style={styles.buttonText}>{cargando ? 'Registrando...' : 'Registrarme'}</Text>
       </TouchableOpacity>
 
       <TouchableOpacity onPress={() => router.back()}>
